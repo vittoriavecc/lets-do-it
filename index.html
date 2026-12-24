@@ -222,16 +222,18 @@ let D = {wod: [], segnati: [], corpo: [], attivita: [], giorni: [], foto: [], pr
 
 // ---------- salvataggio: coda con copia sul telefono, riprova finché il foglio conferma ----------
 const mem = {get(k) { try { return JSON.parse(localStorage.getItem(k)); } catch (e) { return null; } }, set(k, v) { try { localStorage.setItem(k, JSON.stringify(v)); return true; } catch (e) { return false; } }};
-const VERSIONE = '1d77c0f6b7'; let vista_ = 0;
-async function nuova() { if (Date.now() - vista_ < 60000) return; vista_ = Date.now(); try { const v = (await (await fetch('versione.txt', {cache: 'no-store'})).text()).trim(); if (/^[0-9a-f]{10}$/.test(v) && v !== VERSIONE && !coda.length && !occupato() && sessionStorage.getItem('ldi-v') !== v) { sessionStorage.setItem('ldi-v', v); location.reload(); } } catch (e) {} }
+const VERSIONE = 'a5de18db72'; let vista_ = 0;
+async function nuova() { if (Date.now() - vista_ < 60000) return; vista_ = Date.now(); try { const v = (await (await fetch('versione.txt', {cache: 'no-store'})).text()).trim(); if (/^[0-9a-f]{10}$/.test(v) && v !== VERSIONE && !coda.length && !occupato() && Date.now() - (+sessionStorage.getItem('ldi-v') || 0) > 600000) { sessionStorage.setItem('ldi-v', Date.now()); location.reload(); } } catch (e) {} }
 document.addEventListener('visibilitychange', () => { if (!document.hidden) nuova(); }); setInterval(nuova, 90000);
 let coda = mem.get('ldi-coda') || [], inCorso = false, ritardo = 0, errore = '';
 let ver = 0;
 const chiama = (azione, dati) => Promise.race([new Promise((si, no) => setTimeout(() => no(new Error('tempo scaduto')), azione === 'foto' ? 90000 : 45000)), fetch(SERVER, {method: 'POST', headers: {'Content-Type': 'text/plain;charset=utf-8'}, body: JSON.stringify({k: CHIAVE, azione, dati: dati || {}})}).then(r => r.json()).then(r => { if (r.errore) throw new Error(r.errore); if (r.dati && r.dati.salute) SALUTE = r.dati.salute; return r.dati; })]);
-function salva(azione, dati) { ver++; coda.push({azione, dati}); mem.set('ldi-coda', coda); spingi(); }
+/* se il telefono non ha spazio per le foto in attesa, i risultati si salvano comunque */
+function tieniCoda() { if (mem.set('ldi-coda', coda)) return; mem.set('ldi-coda', coda.filter(c => c.azione !== 'foto')); setTimeout(() => avviso('Troppe foto in attesa: tieni aperta l’app finché sono inviate'), 50); }
+function salva(azione, dati) { ver++; coda.push({azione, dati}); tieniCoda(); spingi(); }
 async function spingi() {
   if (inCorso || !coda.length) return stato(); inCorso = true; stato();
-  try { await chiama(coda[0].azione, coda[0].dati); coda.shift(); ver++; mem.set('ldi-coda', coda); ritardo = 0; errore = ''; }
+  try { await chiama(coda[0].azione, coda[0].dati); coda.shift(); ver++; tieniCoda(); ritardo = 0; errore = ''; }
   catch (e) { errore = String(e && e.message || e); ritardo = Math.min(30000, ritardo * 2 || 3000);
     if (/Dati incompleti|Data non valida|Foto non valida|Foto troppo grande|già 20 foto|Azione sconosciuta/.test(errore)) { const p = coda.shift(); mem.set('ldi-coda', coda); avviso(p.azione === 'foto' ? 'Foto non salvata: ' + errore.replace(/^Error: /, '') : 'Un dato non è stato salvato: ricontrollalo'); ritardo = 0; } }
   inCorso = false; stato(); if (coda.length) setTimeout(spingi, ritardo); else if (ritardo === 0 && !caricato) carica();
@@ -241,7 +243,8 @@ $('stato').onclick = () => { ritardo = 0; if (coda.length) return spingi(); $('s
 addEventListener('online', () => { ritardo = 0; spingi(); });
 let gg = oggi();
 document.addEventListener('visibilitychange', () => { if (!document.hidden && gg !== oggi()) { if (sel === gg) sel = oggi(); gg = oggi(); if (caricato && !$('fuori').innerHTML) disegna(); } rinfresca(5000); });
-let ultimo = 0, caricando = false;
+let ultimo = 0, caricando = false, mostrata = '';
+const impronta = () => JSON.stringify([D.wod, D.segnati, D.corpo, D.attivita, D.giorni, D.foto, D.profilo]);
 /* Rilegge i dati da sola: quando torni nell'app, quando cambi scheda e ogni minuto. Mai mentre scrivi o durante il timer. */
 const occupato = () => document.hidden || $('fuori').innerHTML || document.querySelector('.t') || /^(INPUT|TEXTAREA|SELECT)$/.test((document.activeElement || {}).tagName);
 const rinfresca = ms => { if (!caricato || caricando || occupato() || Date.now() - ultimo < ms) return; carica(); };
@@ -250,17 +253,17 @@ const ora_ = () => new Date().toTimeString().slice(0, 5); let quando = '';
 /* I nomi arrivano nella lingua del telefono. Lo stesso allenamento salvato da due app conta una volta sola. */
 const TIPOA = n => /\brun|corsa|esegui/i.test(n) ? 'corsa' : /cross|incrociat|functional|funzional|hiit|interval|intervall|mixed|misto|circuit/i.test(n) ? 'crossfit' : /strength|forza|core/i.test(n) ? 'pesi' : 'altro';
 const minuto = a => +String(a.ora).slice(0, 2) * 60 + +String(a.ora).slice(3, 5);
-const sistema = d => { const perG = {}; d.attivita = d.attivita.map(a => a.tipo === 'altro' ? {...a, tipo: TIPOA(a.nome)} : a).sort((a, b) => (num(b.battito) ? 1 : 0) - (num(a.battito) ? 1 : 0) || (num(b.minuti) || 0) - (num(a.minuti) || 0)).filter(a => { const l = perG[a.data] = perG[a.data] || []; if (a.ora && l.some(b => Math.abs(minuto(a) - minuto(b)) <= 10)) return false; l.push(a); return true; }); return d; };
+const sistema = d => { const perG = {}; d.attivita = d.attivita.map(a => a.tipo === 'altro' ? {...a, tipo: TIPOA(a.nome)} : a).sort((a, b) => (num(b.battito) ? 1 : 0) - (num(a.battito) ? 1 : 0) || (num(b.minuti) || 0) - (num(a.minuti) || 0)).filter(a => { const l = perG[a.data] = perG[a.data] || []; const da = num(a.minuti) || 0; if (a.ora && da && l.some(b => { const db = num(b.minuti) || 0; return Math.abs(minuto(a) - minuto(b)) <= 10 && Math.min(da, db) / Math.max(da, db) > .8; })) return false; l.push(a); return true; }); return d; };
 function unisci(t, r) { const i = D[t].findIndex(x => x.id === r.id); if (r.eliminato) { if (i >= 0) D[t].splice(i, 1); } else if (i >= 0) D[t][i] = {...D[t][i], ...r}; else D[t].push(r); }
 const applica = c => { if (c.azione === 'segna') unisci('segnati', c.dati); if (c.azione === 'wod') unisci('wod', c.dati); if (c.azione === 'peso') unisci('corpo', c.dati); if (c.azione === 'foto') unisci('foto', {id: c.dati.id, data: c.dati.data, stato: 'da leggere'}); };
 const copiaL = mem.get('ldi-dati');
 async function carica() {
   if (coda.length) { spingi(); }
-  if (caricando) return; caricando = true; const impronta = () => JSON.stringify([D.wod, D.segnati, D.corpo, D.attivita, D.giorni, D.foto, D.profilo]); let uguale = false;
-  try { const v = ver, d = await chiama('tutto'); if (v !== ver) return setTimeout(carica, 600); const era = caricato && impronta(); D = sistema(d); mem.set('ldi-dati', d); coda.forEach(applica); uguale = era === impronta(); caricato = true; errore = ''; ultimo = Date.now(); quando = ora_(); }
+  if (caricando) return; caricando = true;
+  try { const v = ver, d = await chiama('tutto'); if (v !== ver) return setTimeout(carica, 600); D = sistema(d); coda.forEach(applica); mem.set('ldi-dati', D); caricato = true; errore = ''; ultimo = Date.now(); quando = ora_(); }
   catch (e) { errore = String(e && e.message || e); if (!caricato && !copiaL) $('main').innerHTML = '<div class="vuoto"><p>Non riesco a caricare i dati. Controlla la connessione.</p><button class="sol" onclick="carica()">Riprova</button></div>'; ultimo = Date.now(); stato(); return; }
   finally { caricando = false; }
-  stato(); if (!uguale && !occupato()) disegna();
+  stato(); if (mostrata !== impronta() && !occupato() || !$('main').innerHTML) disegna();
 }
 
 // ---------- conti ----------
@@ -306,7 +309,7 @@ const inizio = () => periodo ? piu(oggi(), -periodo + 1) : '0000';
 
 // ---------- disegno ----------
 $('tab').onclick = e => { const b = e.target.closest('button'); if (!b) return; $('avviso').innerHTML = ''; vista = b.dataset.v; if (vista === 'oggi') sel = oggi(); disegna(); scrollTo(0, 0); };
-function disegna() {
+function disegna() { mostrata = impronta();
   document.querySelectorAll('#tab button').forEach(b => { b.classList.toggle('on', b.dataset.v === vista); b.setAttribute('aria-current', b.dataset.v === vista ? 'page' : 'false'); });
   ({oggi: vOggi, andamento: vAndamento, collega: vCollega})[vista]();
 }
@@ -380,7 +383,7 @@ $('main').onclick = e => { const b = e.target.closest('button'); if (!b) return;
   else if (d.vai) { sel = d.vai; vista = 'oggi'; disegna(); scrollTo(0, 0); }
   else if (d.tab) { vista = d.tab; disegna(); scrollTo(0, 0); }
   else if (d.copia) copia(d.copia); };
-function metti(azione, r) { applica({azione, dati: r}); salva(azione, r); disegna(); }
+function metti(azione, r) { applica({azione, dati: r}); mem.set('ldi-dati', D); salva(azione, r); disegna(); }
 
 // ---------- avvisi e fogli ----------
 let tAvv; function avviso(t, fn) { clearTimeout(tAvv); $('avviso').innerHTML = '<div class="toast"><span>' + esc(t) + '</span>' + (fn ? '<button>Annulla</button>' : '') + '</div>'; if (fn) $('avviso').querySelector('button').onclick = () => { $('avviso').innerHTML = ''; fn(); }; tAvv = setTimeout(() => $('avviso').innerHTML = '', fn ? 6000 : 3500); }
@@ -559,11 +562,12 @@ function recap(L, nG, nR, sett, prima) {
   const med = a => a.reduce((t, x) => t + x, 0) / a.length, out = [], riga = (n, da, a, d, sotto, buono, dec = 1, um = '') => '<li><span><b>' + esc(n) + '</b>' + (sotto ? '<small>' + esc(sotto) + '</small>' : '') + '</span><span class="dd">' + (da != null ? '<i>' + da + ' →</i> ' : '') + '<b>' + a + '</b>' + (d == null ? '' : typeof d === 'string' ? '<em>' + d + '</em>' : Math.abs(d) < (dec ? .05 : .5) ? '<em>stabile</em>' : '<em class="' + (buono ? (d > 0) === (buono > 0) ? 'si' : 'no' : '') + '">' + segno(d, dec) + um + '</em>') + '</span></li>';
   const gruppo = (t, dove, righe, extra) => out.push('<section class="card rcp"><button class="rtit" data-p="' + dove + '"><b>' + t + '</b><span>Vedi tutto ›</span></button>' + (righe.length ? '<ul>' + righe.join('') + '</ul>' : '') + (extra || '') + '</section>');
   /* prima settimana di dati del periodo contro l'ultima */
-  const conf = (l, k) => { const s = l.filter(x => x[k]); if (!s.length) return null; const p = s[0].data, u = s[s.length - 1].data; if (s.length < 2 || u <= piu(p, 6)) return {a: s[s.length - 1][k]}; const da = med(s.filter(x => x.data < piu(p, 7)).map(x => x[k])), a = med(s.filter(x => x.data > piu(u, -7)).map(x => x[k])); return {da, a, d: a - da}; };
+  const conf = (l, k) => { const s = l.filter(x => x[k]); if (!s.length) return null; const p = s[0].data, u = s[s.length - 1].data; if (s.length < 2 || u <= piu(p, 6)) return {a: s[s.length - 1][k]}; const gg = Math.min(7, Math.floor(((dt(u) - dt(p)) / 864e5 + 1) / 2)), da = med(s.filter(x => x.data < piu(p, gg)).map(x => x[k])), a = med(s.filter(x => x.data > piu(u, -gg)).map(x => x[k])); return {da, a, d: a - da}; };
   const C = corpo().filter(c => c.data >= L), ultP = corpo().filter(c => c.peso).pop();
   gruppo('Corpo', 'corpo', [['peso', 'Peso', ' kg', 0], ['grasso', 'Grasso', '%', -1], ['magra', 'Massa magra', ' kg', 1]].map(([k, n, um, b]) => { const c = conf(C, k); return c ? riga(n, c.da == null ? null : nf(c.da), nf(c.a) + um, c.d == null ? null : c.d, k === 'peso' && ultP ? 'ultima pesata ' + dataIt(ultP.data) : '', b, 1, um === '%' ? ' punti' : um) : ''; }).filter(Boolean), (C.length ? '' : '<p class="mute" style="margin-bottom:12px">Nessuna pesata nel periodo. Arriva da Renpho o la scrivi tu.</p>') + '<button class="btn sec" data-peso>Segna il peso di oggi</button>');
-  const F = nomiEs().map(n => { const s = diEs(n).filter(x => x.data >= L); if (!s.length) return null; const g = {}; s.forEach(x => g[x.data] = Math.max(g[x.data] || 0, num(x.kg))); const k = Object.keys(g).sort(); return {n, da: k.length > 1 ? g[k[0]] : null, a: g[k[k.length - 1]], u: k[k.length - 1]}; }).filter(Boolean).slice(0, 5), Mx = nomiDa(conKg().filter(s => s.wod === 'massimale')).reverse().slice(0, 5);
-  gruppo('Forza', 'forza', [...F.map(x => riga(x.n, x.da == null ? null : nf(x.da), nf(x.a) + ' kg', x.da == null ? 'prima volta' : x.a - x.da, dataIt(x.u), 1, 1, ' kg')), ...Mx.filter(n => !F.some(x => norm(x.n) === norm(n))).slice(0, 5 - F.length).map(n => riga(n, null, nf(mass(n)) + ' kg', 'massimale'))], F.length || Mx.length ? '' : '<p class="mute">I chili che segni entrano qui.</p>');
+  /* il confronto vale solo a parità di ripetizioni: 80 kg × 10 dopo 100 kg × 1 non è un calo */
+  const F = nomiEs().map(n => { const s = diEs(n).filter(x => x.data >= L); if (!s.length) return null; const ug = s[s.length - 1].data, u = massimo(s.filter(x => x.data === ug), x => num(x.kg)), rp = x => num(x.reps) || 1, p = s.filter(x => x.data < ug && rp(x) === rp(u)), g0 = p.length && p[0].data, b = p.length ? massimo(p.filter(x => x.data === g0), x => num(x.kg)) : null; return {n, da: b ? num(b.kg) : null, a: num(u.kg), u: ug, rp: rp(u), solo: s[0].data === ug}; }).filter(Boolean).slice(0, 5), Mx = nomiDa(conKg().filter(s => s.wod === 'massimale')).reverse().slice(0, 5);
+  gruppo('Forza', 'forza', [...F.map(x => riga(x.n, x.da == null ? null : nf(x.da), nf(x.a) + ' kg', x.da == null ? (x.solo ? 'prima volta' : 'prima volta × ' + x.rp) : x.a - x.da, '× ' + x.rp + ', ' + dataIt(x.u), 1, 1, ' kg')), ...Mx.filter(n => !F.some(x => norm(x.n) === norm(n))).slice(0, 5 - F.length).map(n => riga(n, null, nf(mass(n)) + ' kg', 'massimale'))], F.length || Mx.length ? '' : '<p class="mute">I chili che segni entrano qui.</p>');
   const W = ordina(D.segnati.filter(s => ['tempo', 'round', 'reps'].includes(s.tipo))), wk = [...new Set(W.filter(s => s.data >= L).map(chiaveW).reverse())].slice(0, 4);
   if (wk.length) gruppo('WOD', 'wod', wk.map(k => { const s = W.filter(x => chiaveW(x) === k), u = s[s.length - 1], p = s[s.length - 2]; return riga(u.esercizio, p ? scritto(p) : null, scritto(u), !p ? 'prima volta' : punti(u) > punti(p) ? '<span class="si">meglio</span>' : punti(u) < punti(p) ? '<span class="no">più lento</span>'.replace('più lento', u.tipo === 'tempo' ? 'più lento' : 'meno') : 'uguale', dataIt(u.data)); }));
   const R = D.attivita.filter(a => a.tipo === 'corsa' && num(a.km) && num(a.minuti) && a.data >= L).sort((a, b) => a.data < b.data ? -1 : 1), ps = a => num(a.minuti) * 60 / num(a.km), q = R.length < 4 ? 0 : Math.min(3, Math.floor(R.length / 2)), km = R.reduce((t, a) => t + num(a.km), 0);

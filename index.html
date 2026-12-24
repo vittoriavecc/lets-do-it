@@ -125,6 +125,7 @@ svg.ch{width:100%;height:210px;display:block;stroke:none;margin-top:8px;touch-ac
 body::after{content:"";position:fixed;inset:auto 0 0;height:calc(env(safe-area-inset-bottom) + 92px);background:linear-gradient(rgba(255,255,255,0),#fff 72%);z-index:15;pointer-events:none}
 /* fogli */
 .velo{position:fixed;inset:0;z-index:30;background:rgba(25,15,8,.5);display:flex;align-items:flex-end;justify-content:center}
+#tira{position:fixed;z-index:9;left:50%;top:calc(env(safe-area-inset-top) + 58px);width:40px;height:40px;border-radius:50%;background:var(--fuoco);display:grid;place-items:center;opacity:0;transform:translate(-50%,-50px);pointer-events:none;box-shadow:0 6px 16px rgba(20,10,0,.25)}#tira svg{width:20px;height:20px;fill:none;stroke:#160800;stroke-width:2.400;stroke-linecap:round;stroke-linejoin:round}#tira.gira svg{animation:tira .8s linear infinite}@keyframes tira{to{transform:rotate(360deg)}}html{overscroll-behavior-y:contain}
 .foglio{background:#fff;width:100%;max-width:620px;max-height:92%;overflow-y:auto;overscroll-behavior:contain;border-radius:28px 28px 0 0;padding:16px 16px calc(env(safe-area-inset-bottom) + 16px);box-shadow:0 -20px 50px rgba(20,10,0,.25)}
 .foglio .riga{margin-bottom:12px}.foglio h3{font-size:20px}.foglio #f-ok{position:sticky;bottom:0;z-index:2}.foglio .seg button{font-size:13px;padding:4px 1px}
 .chiudi{flex:none;width:44px;height:44px;border:0;border-radius:50%;background:var(--grigio);color:var(--ink);display:grid;place-items:center;padding:0}.chiudi svg{width:18px;height:18px}
@@ -169,6 +170,7 @@ label.c{display:block;font-size:13.5px;font-weight:650;color:var(--mute);margin-
 </head>
 <body>
 <header><h1>LET'S DO <span>IT!</span></h1><button class="stato" id="stato" aria-live="polite">Carico…</button></header>
+<div id="tira" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M20 12a8 8 0 1 1-2.400-5.700M20 4v4.500h-4.500"/></svg></div>
 <main id="main"><p class="vuoto">Carico i tuoi allenamenti…</p></main>
 <nav class="tab" id="tab" aria-label="Sezioni">
 <button data-v="oggi" class="on"><svg viewBox="0 0 24 24"><path d="M6.500 7v10M17.500 7v10M3 9.500v5M21 9.500v5M6.500 12h11"/></svg>Allenamento</button>
@@ -205,12 +207,15 @@ let D = {wod: [], segnati: [], corpo: [], attivita: [], giorni: [], foto: [], pr
 
 // ---------- salvataggio: coda con copia sul telefono, riprova finché il foglio conferma ----------
 const mem = {get(k) { try { return JSON.parse(localStorage.getItem(k)); } catch (e) { return null; } }, set(k, v) { try { localStorage.setItem(k, JSON.stringify(v)); return true; } catch (e) { return false; } }};
-const VERSIONE = '7a1abdc1b6'; let vista_ = 0;
-async function nuova() { if (Date.now() - vista_ < 60000) return; vista_ = Date.now(); try { const v = (await (await fetch('versione.txt', {cache: 'no-store'})).text()).trim(); if (/^[0-9a-f]{10}$/.test(v) && v !== VERSIONE && !coda.length && !occupato() && Date.now() - (+sessionStorage.getItem('ldi-v') || 0) > 600000) { sessionStorage.setItem('ldi-v', Date.now()); location.reload(); } } catch (e) {} }
-document.addEventListener('visibilitychange', () => { if (!document.hidden) nuova(); }); setInterval(nuova, 90000);
+const VERSIONE = '6dda8d5b4d'; let vista_ = 0;
+/* dopo una ricarica automatica si torna dove si era */
+try { const r = JSON.parse(sessionStorage.getItem('ldi-dove') || 'null'); sessionStorage.removeItem('ldi-dove'); if (r && Date.now() - r.t < 60000) { vista = r.vista; parte = r.parte; periodo = r.periodo; } } catch (e) {}
+async function nuova(subito) { if (!subito && (document.hidden || Date.now() - vista_ < 15000)) return; vista_ = Date.now(); try { const v = (await (await fetch('versione.txt?t=' + Date.now(), {cache: 'no-store'})).text()).trim(); if (!/^[0-9a-f]{10}$/.test(v) || v === VERSIONE || coda.length || occupato()) return;
+  const p = JSON.parse(sessionStorage.getItem('ldi-v') || 'null') || {}; if (p.v === v && Date.now() - p.t < 45000) return; sessionStorage.setItem('ldi-v', JSON.stringify({v, t: Date.now()})); sessionStorage.setItem('ldi-dove', JSON.stringify({vista, parte, periodo, t: Date.now()})); location.reload(); } catch (e) {} }
+document.addEventListener('visibilitychange', () => { if (!document.hidden) nuova(true); }); addEventListener('pageshow', () => nuova(true)); setInterval(nuova, 5000);
 let coda = mem.get('ldi-coda') || [], inCorso = false, ritardo = 0, errore = '';
 let ver = 0;
-const chiama = (azione, dati) => Promise.race([new Promise((si, no) => setTimeout(() => no(new Error('tempo scaduto')), azione === 'foto' ? 90000 : 45000)), fetch(SERVER, {method: 'POST', headers: {'Content-Type': 'text/plain;charset=utf-8'}, body: JSON.stringify({k: CHIAVE, azione, dati: dati || {}})}).then(r => r.json()).then(r => { if (r.errore) throw new Error(r.errore); if (r.dati && r.dati.salute) SALUTE = r.dati.salute; return r.dati; })]);
+const chiama = (azione, dati) => Promise.race([new Promise((si, no) => setTimeout(() => no(new Error('tempo scaduto')), azione === 'foto' ? 90000 : azione === 'tutto' ? 25000 : 45000)), fetch(SERVER, {method: 'POST', headers: {'Content-Type': 'text/plain;charset=utf-8'}, body: JSON.stringify({k: CHIAVE, azione, dati: dati || {}})}).then(r => r.json()).then(r => { if (r.errore) throw new Error(r.errore); if (r.dati && r.dati.salute) SALUTE = r.dati.salute; return r.dati; })]);
 /* se il telefono non ha spazio per le foto in attesa, i risultati si salvano comunque */
 function tieniCoda() { if (mem.set('ldi-coda', coda)) return; mem.set('ldi-coda', coda.filter(c => c.azione !== 'foto')); setTimeout(() => avviso('Troppe foto in attesa: tieni aperta l’app finché sono inviate'), 50); }
 function salva(azione, dati) { ver++; coda.push({azione, dati}); tieniCoda(); spingi(); }
@@ -225,13 +230,13 @@ function stato() { const s = $('stato'); s.classList.toggle('no', !!ritardo || (
 $('stato').onclick = () => { ritardo = 0; if (coda.length) return spingi(); $('stato').textContent = 'Aggiorno…'; carica(); };
 addEventListener('online', () => { ritardo = 0; spingi(); });
 let gg = oggi();
-document.addEventListener('visibilitychange', () => { if (!document.hidden && gg !== oggi()) { if (sel === gg) sel = oggi(); gg = oggi(); if (caricato && !$('fuori').innerHTML) disegna(); } rinfresca(5000); });
-let ultimo = 0, caricando = false, mostrata = '';
+document.addEventListener('visibilitychange', () => { if (!document.hidden && gg !== oggi()) { if (sel === gg) sel = oggi(); gg = oggi(); if (caricato && !$('fuori').innerHTML) disegna(); } if (!document.hidden) { giroC++; caricando = false; setTimeout(() => rinfresca(1500), 60); } });
+let ultimo = 0, caricando = false, mostrata = '', giroC = 0;
 const impronta = () => JSON.stringify([D.wod, D.segnati, D.corpo, D.attivita, D.giorni, D.foto, D.profilo]);
-/* Rilegge i dati da sola: quando torni nell'app, quando cambi scheda e ogni minuto. Mai mentre scrivi o durante il timer. */
+/* Rilegge i dati da sola: quando torni nell'app, quando tiri giù la pagina e ogni 20 secondi. Mai mentre scrivi o durante il timer. */
 const occupato = () => document.hidden || $('fuori').innerHTML || document.querySelector('.t') || /^(INPUT|TEXTAREA|SELECT)$/.test((document.activeElement || {}).tagName);
 const rinfresca = ms => { if (!caricato || caricando || occupato() || Date.now() - ultimo < ms) return; carica(); };
-addEventListener('pageshow', () => rinfresca(5000)); setInterval(() => rinfresca(vista === 'collega' ? 20000 : 60000), 5000);
+addEventListener('pageshow', () => rinfresca(1500)); addEventListener('focus', () => rinfresca(5000)); setInterval(() => rinfresca(20000), 4000);
 const ora_ = () => new Date().toTimeString().slice(0, 5); let quando = '';
 /* I nomi arrivano nella lingua del telefono. Lo stesso allenamento salvato da due app conta una volta sola. */
 const TIPOA = n => /\brun|corsa|esegui/i.test(n) ? 'corsa' : /cross|incrociat|functional|funzional|hiit|interval|intervall|mixed|misto|circuit/i.test(n) ? 'crossfit' : /strength|forza|core/i.test(n) ? 'pesi' : 'altro';
@@ -242,12 +247,22 @@ const applica = c => { if (c.azione === 'segna') unisci('segnati', c.dati); if (
 const copiaL = mem.get('ldi-dati');
 async function carica() {
   if (coda.length) { spingi(); }
-  if (caricando) return; caricando = true;
-  try { const v = ver, d = await chiama('tutto'); if (v !== ver) return setTimeout(carica, 600); D = sistema(d); coda.forEach(applica); mem.set('ldi-dati', D); caricato = true; errore = ''; ultimo = Date.now(); quando = ora_(); }
-  catch (e) { errore = String(e && e.message || e); if (!caricato && !copiaL) $('main').innerHTML = '<div class="vuoto"><p>Non riesco a caricare i dati. Controlla la connessione.</p><button class="sol" onclick="carica()">Riprova</button></div>'; ultimo = Date.now(); stato(); return; }
-  finally { caricando = false; }
+  if (caricando) return; caricando = true; const mio = ++giroC;
+  try { const v = ver, d = await chiama('tutto'); if (mio !== giroC) return; if (v !== ver) return setTimeout(carica, 600); D = sistema(d); coda.forEach(applica); mem.set('ldi-dati', D); caricato = true; errore = ''; ultimo = Date.now(); quando = ora_(); }
+  catch (e) { if (mio !== giroC) return; errore = String(e && e.message || e); if (!caricato && !copiaL) $('main').innerHTML = '<div class="vuoto"><p>Non riesco a caricare i dati. Controlla la connessione.</p><button class="sol" onclick="carica()">Riprova</button></div>'; ultimo = Date.now(); stato(); return; }
+  finally { if (mio === giroC) caricando = false; }
   stato(); if (mostrata !== impronta() && !occupato() || !$('main').innerHTML) disegna();
 }
+
+// ---------- tira giù per aggiornare ----------
+(() => { const T = $('tira'); let y0 = null, giu = 0, gira = false;
+  const libero = () => scrollY <= 0 && !gira && !$('fuori').innerHTML && !document.querySelector('.t');
+  const metti = (p, a) => { T.style.transition = a ? 'transform .25s, opacity .25s' : 'none'; T.style.opacity = Math.min(1, p / 50); T.style.transform = 'translate(-50%,' + (Math.min(p, 90) - 50) + 'px) rotate(' + p * 3 + 'deg)'; };
+  addEventListener('touchstart', e => { y0 = e.touches.length === 1 && libero() ? e.touches[0].clientY : null; giu = 0; }, {passive: true});
+  addEventListener('touchmove', e => { if (y0 === null) return; if (scrollY > 0) { y0 = null; metti(0, 1); return; } giu = Math.max(0, (e.touches[0].clientY - y0) * .5); if (giu > 6) { metti(giu); T.classList.toggle('ok', giu > 60); } }, {passive: true});
+  const fine = async () => { if (y0 === null) return; y0 = null; if (giu <= 60) return metti(0, 1); gira = true; metti(66, 1); T.classList.add('gira'); $('stato').textContent = 'Aggiorno…';
+    if (typeof nuova === 'function') nuova(true); ritardo = 0; giroC++; caricando = false; const t = Date.now(); await carica(); await new Promise(s => setTimeout(s, Math.max(0, 500 - Date.now() + t))); T.classList.remove('gira', 'ok'); gira = false; metti(0, 1); };
+  addEventListener('touchend', fine, {passive: true}); addEventListener('touchcancel', () => { y0 = null; if (!gira) metti(0, 1); }, {passive: true}); })();
 
 // ---------- conti ----------
 const ordina = a => a.slice().sort((x, y) => x.data < y.data ? -1 : x.data > y.data ? 1 : String(x.id) < String(y.id) ? -1 : 1);

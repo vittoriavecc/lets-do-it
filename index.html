@@ -221,7 +221,7 @@ let D = {wod: [], segnati: [], corpo: [], attivita: [], giorni: [], foto: [], pr
 
 // ---------- salvataggio: coda con copia sul telefono, riprova finché il foglio conferma ----------
 const mem = {get(k) { try { return JSON.parse(localStorage.getItem(k)); } catch (e) { return null; } }, set(k, v) { try { localStorage.setItem(k, JSON.stringify(v)); return true; } catch (e) { return false; } }};
-const VERSIONE = '0cfd7aa96b'; let vista_ = 0;
+const VERSIONE = '3c1e5cca05'; let vista_ = 0;
 /* dopo una ricarica automatica si torna dove si era */
 try { const r = JSON.parse(sessionStorage.getItem('ldi-dove') || 'null'); sessionStorage.removeItem('ldi-dove'); if (r && Date.now() - r.t < 60000) { vista = r.vista; parte = r.parte; periodo = r.periodo; if ('diOggi' in r) diOggi = r.diOggi; } } catch (e) {}
 async function nuova(subito) { if (!subito && (document.hidden || Date.now() - vista_ < 15000)) return; vista_ = Date.now(); try { const v = (await (await fetch('versione.txt?t=' + Date.now(), {cache: 'no-store'})).text()).trim(); if (!/^[0-9a-f]{10}$/.test(v) || v === VERSIONE || coda.length || occupato()) return;
@@ -801,10 +801,11 @@ function vAndamento() {
   if (parte === 'riepilogo') {
     const f = [...giorniFatti()].filter(g => g <= oggi()).sort(), n = f.filter(g => g >= L).length, prima = f[0], coperto = periodo && prima && prima <= piu(L, -periodo), pr = coperto ? f.filter(g => g < L && g >= piu(L, -periodo)).length : 0, C = corpo().filter(c => c.peso && c.data >= L), rec = [...chili(), ...D.segnati.filter(s => ['tempo', 'round', 'reps'].includes(s.tipo))].filter(s => s.data >= L && eRecord(s)).sort((a, b) => a.data < b.data ? 1 : -1), sett = Math.max(1, ((dt(oggi()) - dt(periodo && prima && prima < L ? L : prima || oggi())) / 864e5 + 1) / 7), gd = prof('gara_data'), mg = gd ? Math.round((dt(gd) - dt(oggi())) / 864e5) : -1;
     const fermi = []; nomiEs().forEach(e => { const s = diEs(e), u = s[s.length - 1]; if (s.length > 2 && u.data < piu(oggi(), -21)) fermi.push({e, u}); });
-    h += (D.compagno ? '<button class="card voce" data-p="coppia" style="border:1px solid var(--line);padding:12px 14px">' + ic('bandiera') + '<span><b>Tu e ' + esc(nomeLui()) + '</b><small>Massimali e WOD a confronto' + (mg >= 0 ? ', ' + mg + (mg === 1 ? ' giorno' : ' giorni') + ' alla gara' : '') + '</small></span><span class="v link">Apri</span></button>' : '') + '<h2>' + ic('grafico', 's') + 'Come stai cambiando</h2>' + filtro + (diOggi ? recapOggi() : recap(L, n, rec.length, sett, coperto ? pr : null));
+    const cop = (D.compagno ? '<button class="card voce" data-p="coppia" style="border:1px solid var(--line);padding:12px 14px">' + ic('bandiera') + '<span><b>Tu e ' + esc(nomeLui()) + '</b><small>Massimali e WOD a confronto' + (mg >= 0 ? ', ' + mg + (mg === 1 ? ' giorno' : ' giorni') + ' alla gara' : '') + '</small></span><span class="v link">Apri</span></button>' : '');
+    h += cop + '<h2>' + ic('grafico', 's') + 'Come stai cambiando</h2>' + filtro + (diOggi ? recapOggi() : recap(L, n, rec.length, sett, coperto ? pr : null));
     if (!diOggi && fermi.length) h += '<h2>' + ic('riposo', 's') + 'Fermi da oltre 3 settimane</h2><section class="card" style="padding:4px 16px">' + fermi.slice(0, 4).map(x => '<button class="voce" data-e="' + esc(x.e) + '"><span><b>' + esc(x.e) + '</b><small>' + dataIt(x.u.data) + '</small></span><span class="v">' + scritto(x.u) + '</span></button>').join('') + '</section>';
     if (!diOggi && rec.length) h += '<h2>' + ic('coppa', 's') + 'Ultimi record</h2><section class="card" style="padding:4px 16px">' + rec.slice(0, 5).map(s => voce(s, 1)).join('') + '</section>';
-    if (!f.length && !corpo().length && !D.giorni.length) h = sezioni() + '<div class="vuoto"><p style="margin-bottom:16px">Segna il primo allenamento: da lì partono i tuoi progressi.</p><button class="btn" data-tab="oggi">Vai all’allenamento</button></div>';
+    if (!f.length && !corpo().length && !D.giorni.length && !conKg().length) h = sezioni() + cop + '<div class="vuoto"><p style="margin-bottom:16px">Segna il primo allenamento: da lì partono i tuoi progressi.</p><button class="btn" data-tab="oggi">Vai all’allenamento</button></div>';
   }
   if (parte === 'coppia') { if (D.compagno) h += coppia(); else { parte = 'riepilogo'; return vAndamento(); } }
   if (parte === 'forza') { const N = nomiEs(), Mm = nomiDa(conKg().filter(s => s.wod === 'massimale')).reverse(), T = [...N, ...Mm.filter(n => !N.some(x => norm(x) === norm(n)))];

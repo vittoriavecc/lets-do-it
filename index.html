@@ -218,7 +218,7 @@ let D = {wod: [], segnati: [], corpo: [], attivita: [], giorni: [], foto: [], pr
 
 // ---------- salvataggio: coda con copia sul telefono, riprova finché il foglio conferma ----------
 const mem = {get(k) { try { return JSON.parse(localStorage.getItem(k)); } catch (e) { return null; } }, set(k, v) { try { localStorage.setItem(k, JSON.stringify(v)); return true; } catch (e) { return false; } }};
-const VERSIONE = 'cd2d0b99e5'; let vista_ = 0;
+const VERSIONE = '8dadfb0142'; let vista_ = 0;
 /* dopo una ricarica automatica si torna dove si era */
 try { const r = JSON.parse(sessionStorage.getItem('ldi-dove') || 'null'); sessionStorage.removeItem('ldi-dove'); if (r && Date.now() - r.t < 60000) { vista = r.vista; parte = r.parte; periodo = r.periodo; if ('diOggi' in r) diOggi = r.diOggi; } } catch (e) {}
 async function nuova(subito) { if (!subito && (document.hidden || Date.now() - vista_ < 15000)) return; vista_ = Date.now(); try { const v = (await (await fetch('versione.txt?t=' + Date.now(), {cache: 'no-store'})).text()).trim(); if (!/^[0-9a-f]{10}$/.test(v) || v === VERSIONE || coda.length || occupato()) return;
@@ -355,12 +355,15 @@ function movimenti(testo) {
     if (!q && !MOV_NOTO.test(n)) return; if (q && !u && !s && !MOV_NOTO.test(n) && /^(?:giri|rounds?|sets?|serie|min\w*|sec\w*|persone|atleti)\b/i.test(n)) return; if (/pause|pausa|cambio/i.test(n) && !MOV_NOTO.test(n)) return;
     if (!q && schema) q = schema;
     if (!s && giri > 1 && q.split('-').length !== giri) s = giri;
-    const g = out.find(o => movChiave(o.n) === movChiave(n) && o.q === q && o.u === u && (o.kg ?? kg) === (kg ?? o.kg));
-    if (g) { g.s = (g.s || 1) + (s || 1); g.kg = g.kg ?? kg; } else out.push({n, q, u, s: s || 1, kg});
+    /* l'ordine resta quello scritto: si unisce solo la stessa riga ripetuta di seguito */
+    const g = out[out.length - 1];
+    if (g && movChiave(g.n) === movChiave(n) && g.q === q && g.u === u && (g.kg ?? kg) === (kg ?? g.kg)) { g.s = (g.s || 1) + (s || 1); g.kg = g.kg ?? kg; } else out.push({n, q, u, s: s || 1, kg});
   });
   pesi.forEach(p => { const k = movChiave(p.n); out.filter(o => o.kg == null && (movChiave(o.n) === k || movChiave(o.n).includes(k) || k.includes(movChiave(o.n)))).forEach(o => o.kg = p.kg); });
   return out;
 }
+/* i chili scritti su una riga valgono per le altre righe vuote dello stesso esercizio */
+const movStessi = L => L.map(m => m.kg != null && m.kg !== '' ? m : (k => k ? {...m, kg: k.kg} : m)(L.find(o => o.kg && movChiave(o.n) === movChiave(m.n) && !MOV_CORPO.test(m.n))));
 const movQuanto = m => (m.s > 1 ? m.s + '×' : '') + (m.q || '') + (m.u ? ' ' + m.u : '');
 /* Il testo di un WOD è cambiato: si parte dai movimenti nuovi e restano le correzioni fatte a mano (chili, ripetizioni, esercizi aggiunti o tolti). Gli esercizi ripetuti si abbinano per nome e posizione. */
 function movUnisci(vecchi, testoPrima, testoNuovo) {
@@ -389,7 +392,7 @@ function moduloMov(w) { let L = movDi(w).map(m => ({...m})); if (!L.length) L.pu
     $('f-mov').querySelectorAll('[data-via]').forEach(b => b.onclick = () => { leggi(); L.splice(+b.dataset.via, 1); righe(); }); };
   righe(); $('f-piu').onclick = () => { leggi(); L.push({n: '', q: '', u: '', s: 1, kg: null}); righe(); const u = $('f-mov').querySelectorAll('[data-f="n"]'); u[u.length - 1].focus(); };
   $('f-ok').onclick = () => { leggi(); const senza = L.find(m => !m.n && (m.kg || m.q)), troppi = L.find(m => m.kg > 400); if (senza) return avviso('Scrivi il nome dell’esercizio'); if (troppi) return avviso('Controlla i chili di ' + troppi.n);
-    const ok = L.filter(m => m.n).map(m => ({m: 1, f: 1, n: m.n, q: m.q || '', u: m.u || '', s: num(m.s) || 1, kg: m.kg || null})); chiudi();
+    const ok = movStessi(L.filter(m => m.n)).map(m => ({m: 1, f: 1, n: m.n, q: m.q || '', u: m.u || '', s: num(m.s) || 1, kg: m.kg || null})); chiudi();
     metti('wod', {...w, esercizi: JSON.stringify([...esDi(w), ...ok])});
     if (ok.length && ['fatto', 'kg', ''].includes(w.tipo || '') && !D.segnati.some(s => s.wod === w.id && !eMv(s))) metti('segna', {id: nuovoId('s'), data: w.data, wod: w.id, esercizio: w.titolo, tipo: 'fatto', rx: ''});
     avviso(!ok.length ? 'Esercizi tolti' : fattoW_(w.id) || !ok.some(m => m.kg) ? 'Salvato' : 'Salvato. I chili entrano in Forza quando segni il risultato'); }; }
